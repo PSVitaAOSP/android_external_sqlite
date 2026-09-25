@@ -1,4 +1,3 @@
-URL: https://www.sqlite.org/src/info/0770363b30382af7
-Version: 3.19.4 0770363b30382af76e87009192f3b59b8b089e2e2ad3dfac3392f52e78633a3b
-This patch fixes CVE-2019-9936，CVE-2019-5018，CVE-2019-8457 in b/140181188 b/140180629 and b/140182003 respectively
+URL: https://www.sqlite.org/2026/sqlite-autoconf-3530400.tar.gz
+Version: 3.53.4
 BugComponent: 24950
