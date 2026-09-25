@@ -2,37 +2,16 @@
 //
 // Build the library
 //
+// Adapted from AOSP external/sqlite main's dist/Android.bp for Android
+// 8.1's soong: no license/apex/soong_config/afdo/lto properties, sources
+// straight from dist/ (no per-version directories), the 8.1 module set and
+// variants (libsqlite with VNDK, sqlite3, libsqlite_static_minimal),
+// libicuuc/libicui18n instead of libandroidicu (not in 8.1), and 8.1's
+// HAVE_MALLOC_USABLE_SIZE and SQLITE_PRINTF_PRECISION_LIMIT kept. Not
+// taken from main: _FORTIFY_SOURCE=3 (8.1's bionic implements level 2)
+// and -ftrivial-auto-var-init=pattern (main sets it only to undo its
+// platform-wide zero-init default, which 8.1 doesn't have).
 //
-
-package {
-    default_applicable_licenses: ["external_sqlite_dist_license"],
-}
-
-// Added automatically by a large-scale-change that took the approach of
-// 'apply every license found to every target'. While this makes sure we respect
-// every license restriction, it may not be entirely correct.
-//
-// e.g. GPL in an MIT project might only apply to the contrib/ directory.
-//
-// Please consider splitting the single license below into multiple licenses,
-// taking care not to lose any license_kind information, and overriding the
-// default license using the 'licenses: [...]' property on targets as needed.
-//
-// For unused files, consider creating a 'fileGroup' with "//visibility:private"
-// to attach the license to, and including a comment whether the files may be
-// used in the current project.
-// See: http://go/android-license-faq
-license {
-    name: "external_sqlite_dist_license",
-    visibility: [":__subpackages__"],
-    license_kinds: [
-        "legacy_permissive",
-        "legacy_unencumbered",
-    ],
-    license_text: [
-        "NOTICE",
-    ],
-}
 
 cc_defaults {
     name: "sqlite-minimal-defaults",
@@ -69,18 +48,18 @@ cc_defaults {
         "-DSQLITE_SECURE_DELETE",
         "-DSQLITE_ENABLE_BATCH_ATOMIC_WRITE",
         "-DBIONIC_IOCTL_NO_SIGNEDNESS_OVERLOAD",
+        "-DSQLITE_PRINTF_PRECISION_LIMIT=100000000",
+        // From AOSP main: keep the pre-3.25 ALTER TABLE RENAME and the
+        // pre-3.36 rowid-in-view behaviour apps were written against.
         "-DSQLITE_DEFAULT_LEGACY_ALTER_TABLE",
         "-DSQLITE_ALLOW_ROWID_IN_VIEW",
         "-DSQLITE_ENABLE_BYTECODE_VTAB",
         "-Wno-unused-parameter",
         "-Werror",
-
-        // Default value causes sqlite3_open_v2 to return error if DB is missing.
-        "-ftrivial-auto-var-init=pattern",
     ],
 
     target: {
-        host_linux: {
+        linux: {
             cflags: ["-DHAVE_POSIX_FALLOCATE=1"],
         },
     },
@@ -95,66 +74,30 @@ cc_defaults {
                 "-DUSE_PREAD64",
                 "-Dfdatasync=fdatasync",
                 "-DHAVE_MALLOC_H=1",
+                "-DHAVE_MALLOC_USABLE_SIZE",
             ],
         },
     },
-    cflags: [
-        "-U_FORTIFY_SOURCE",
-        "-D_FORTIFY_SOURCE=3",
-    ],
-}
-
-soong_config_module_type {
-    name: "release_package_libsqlite3_library_defaults_config",
-    module_type: "cc_defaults",
-    config_namespace: "libsqlite3",
-    value_variables: ["release_package_libsqlite3"],
-    properties: [
-        "export_include_dirs",
-        "srcs",
-    ],
-}
-
-// Construct the correct source and includes for sqlite libraries,
-// based on the build flag.
-release_package_libsqlite3_library_defaults_config {
-    name: "release_package_libsqlite3_library_defaults",
-    soong_config_variables: {
-        release_package_libsqlite3: {
-            export_include_dirs: ["sqlite-autoconf-%s"],
-            srcs: ["sqlite-autoconf-%s/sqlite3.c"],
-            conditions_default: {
-                export_include_dirs: ["sqlite-default"],
-                srcs: ["sqlite-default/sqlite3.c"],
-            },
-        },
-    },
-}
-
-cc_defaults {
-    name: "libsqlite_defaults",
-    defaults: [
-        "sqlite-defaults",
-        "release_package_libsqlite3_library_defaults",
-    ],
 }
 
 cc_library {
     name: "libsqlite",
-    defaults: [
-        "sqlite-defaults",
-        "release_package_libsqlite3_library_defaults",
-    ],
-    product_available: true,
+    defaults: ["sqlite-defaults"],
     vendor_available: true,
-    native_bridge_supported: true,
+    vndk: {
+        enabled: true,
+    },
+
+    srcs: ["sqlite3.c"],
 
     target: {
         android: {
             shared_libs: [
                 "libdl",
                 "liblog",
-                "libandroidicu",
+                "libutils",
+                "libicuuc",
+                "libicui18n",
             ],
             cflags: ["-DSQLITE_ENABLE_ICU"],
 
@@ -164,100 +107,28 @@ cc_library {
         host: {
             static_libs: [
                 "liblog",
+                "libutils",
             ],
+        },
+        not_windows: {
             shared_libs: [
-                "libicui18n",
                 "libicuuc",
+                "libicui18n",
             ],
-            cflags: ["-DSQLITE_ENABLE_ICU"],
+
             // include android specific methods
             whole_static_libs: ["libsqlite3_android"],
         },
         windows: {
             enabled: true,
         },
-        product: {
-            cflags: ["-USQLITE_ENABLE_ICU"],
-            exclude_shared_libs: ["libandroidicu"],
-            exclude_static_libs: ["libsqlite3_android"],
-        },
         vendor: {
             cflags: ["-USQLITE_ENABLE_ICU"],
-            exclude_shared_libs: ["libandroidicu"],
-            exclude_static_libs: ["libsqlite3_android"],
+            exclude_shared_libs: ["libicuuc", "libicui18n"],
         },
     },
-    apex_available: [
-        "//apex_available:platform",
-        "com.android.virt",
-        "com.sdv.*",
-    ],
-    min_sdk_version: "35",
 
-    afdo: true,
-    // libsqlite is a single gigantic C file, no need to run LTO.
-    lto: {
-        never: true,
-    },
-}
-
-// This static library is variant of libsqlite built without the ICU extension.
-// The library is supposed to be used in environments where the ICU extension
-// is not needed and the dependency to ICU (which is as large as 60+ MB) is not
-// desirable, like microdroid.
-cc_library_static {
-    name: "libsqlite_static_noicu",
-    defaults: [
-        "sqlite-defaults",
-        "release_package_libsqlite3_library_defaults",
-    ],
-    whole_static_libs: ["libsqlite3_android_noicu"],
-    // Not define SQLITE_ENABLE_ICU
-    apex_available: [
-        "//apex_available:platform",
-        "com.android.os.statsd",
-    ],
-    min_sdk_version: "apex_inherit",
-    host_supported: true,
-}
-
-// Build a minimal version of sqlite3 without any android specific
-// features against the NDK. This is used by libcore's JDBC related
-// unit tests.
-cc_library_static {
-    name: "libsqlite_static_minimal",
-    defaults: [
-        "sqlite-minimal-defaults",
-        "release_package_libsqlite3_library_defaults",
-    ],
-    sdk_version: "23",
-}
-
-soong_config_module_type {
-    name: "release_package_libsqlite3_library_percentile_config",
-    module_type: "cc_library_static",
-    config_namespace: "libsqlite3",
-    value_variables: ["release_package_libsqlite3"],
-    properties: [
-        "export_include_dirs",
-    ],
-}
-
-release_package_libsqlite3_library_percentile_config {
-    name: "sqlite_ext_percentile",
-    soong_config_variables: {
-        release_package_libsqlite3: {
-            export_include_dirs: ["sqlite-autoconf-%s"],
-            conditions_default: {
-                export_include_dirs: ["sqlite-default"],
-            },
-        },
-    },
-    srcs: [
-        "ext/misc/percentile.c",
-    ],
-    defaults: ["sqlite-defaults"],
-    host_supported: true,
+    export_include_dirs: ["."],
 }
 
 //
@@ -266,37 +137,25 @@ release_package_libsqlite3_library_percentile_config {
 //
 //
 
-soong_config_module_type {
-    name: "release_package_libsqlite3_library_shell_config",
-    module_type: "cc_binary",
-    config_namespace: "libsqlite3",
-    value_variables: ["release_package_libsqlite3"],
-    properties: [
-        "srcs",
-    ],
-}
-
-// Construct the correct source and includes for sqlite libraries,
-// based on the build flag.
-release_package_libsqlite3_library_shell_config {
+cc_binary {
     name: "sqlite3",
-    soong_config_variables: {
-        release_package_libsqlite3: {
-            srcs: ["sqlite-autoconf-%s/shell.c"],
-            conditions_default: {
-                srcs: ["sqlite-default/shell.c"],
-            },
-        },
-    },
     defaults: ["sqlite-defaults"],
+
+    srcs: ["shell.c"],
+
+    tags: ["debug"],
 
     target: {
         android: {
             shared_libs: [
                 "libsqlite",
-                "libandroidicu",
+                "libicuuc",
+                "libicui18n",
                 "liblog",
                 "libutils",
+            ],
+            static_libs: [
+                "libicuandroid_utils",
             ],
         },
         host: {
@@ -305,13 +164,28 @@ release_package_libsqlite3_library_shell_config {
                 "libsqlite",
                 // sqlite3MemsysAlarm uses LOG()
                 "liblog",
-                "libicui18n",
-                "libicuuc",
-                "libicuuc_stubdata",
             ],
         },
+        not_windows: {
+            host_ldlibs: [
+                "-lpthread",
+                "-ldl",
+            ],
+        },
+
         windows: {
             enabled: true,
         },
     },
+}
+
+// Build a minimal version of sqlite3 without any android specific
+// features against the NDK. This is used by libcore's JDBC related
+// unit tests.
+cc_library_static {
+    name: "libsqlite_static_minimal",
+    defaults: ["sqlite-minimal-defaults"],
+    srcs: ["sqlite3.c"],
+    sdk_version: "23",
+    export_include_dirs: ["."],
 }

@@ -1,23 +1,25 @@
 --- orig/shell.c	2026-09-25 11:30:59.090017278 +0200
-+++ shell.c	2026-09-25 11:31:20.698017288 +0200
-@@ -161,6 +161,11 @@
++++ shell.c	2026-09-25 11:32:41.776606910 +0200
+@@ -161,6 +161,12 @@
  typedef unsigned char u8;
  #include <ctype.h>
  #include <stdarg.h>
 +// Begin Android Add
 +#ifndef NO_ANDROID_FUNCS
++#include "IcuUtils.h"
 +#include <sqlite3_android.h>
 +#endif
 +// End Android Add
  #ifndef _WIN32
  # include <sys/time.h>
  # include <sys/ioctl.h>
-@@ -28166,6 +28171,21 @@
+@@ -28166,6 +28172,22 @@
                              editFunc, 0, 0);
  #endif
  
 +// Begin Android Add
 +#ifndef NO_ANDROID_FUNCS
++    InitializeIcuOrDie();
 +    int err = register_localized_collators(p->db, "en_US", 0);
 +    if (err != SQLITE_OK) {
 +      fprintf(stderr, "register_localized_collators() failed\n");
@@ -35,24 +37,29 @@
        char *zSql = sqlite3_mprintf(
           "CREATE VIRTUAL TABLE zip USING zipfile(%Q);", zDbFilename);
 --- orig/sqlite3.c	2026-09-25 11:30:59.063017278 +0200
-+++ sqlite3.c	2026-09-25 11:31:05.343017281 +0200
-@@ -40341,6 +40341,10 @@
++++ sqlite3.c	2026-09-25 11:32:41.765017327 +0200
+@@ -40341,6 +40341,15 @@
  # include <sys/mount.h>
  #endif
  
-+#if defined(__BIONIC__)
-+# include <android/fdsan.h>
++/* Android 8.1's bionic has no fdsan (added in Q): only use it when the
++** header exists. */
++#if defined(__BIONIC__) && defined(__has_include)
++# if __has_include(<android/fdsan.h>)
++#  include <android/fdsan.h>
++#  define SQLITE_ANDROID_FDSAN 1
++# endif
 +#endif
 +
  #ifdef HAVE_UTIME
  # include <utime.h>
  #endif
-@@ -41064,6 +41068,12 @@
+@@ -41064,6 +41073,12 @@
  #if defined(FD_CLOEXEC) && (!defined(O_CLOEXEC) || O_CLOEXEC==0)
      osFcntl(fd, F_SETFD, osFcntl(fd, F_GETFD, 0) | FD_CLOEXEC);
  #endif
 +
-+#if defined(__BIONIC__) && __ANDROID_API__ >= __ANDROID_API_Q__
++#if defined(SQLITE_ANDROID_FDSAN) && __ANDROID_API__ >= __ANDROID_API_Q__
 +    uint64_t tag = android_fdsan_create_owner_tag(
 +        ANDROID_FDSAN_OWNER_TYPE_SQLITE, fd);
 +    android_fdsan_exchange_owner_tag(fd, 0, tag);
@@ -60,11 +67,11 @@
    }
    return fd;
  }
-@@ -41648,7 +41658,13 @@
+@@ -41648,7 +41663,13 @@
  ** and move on.
  */
  static void robust_close(unixFile *pFile, int h, int lineno){
-+#if defined(__BIONIC__) && __ANDROID_API__ >= __ANDROID_API_Q__
++#if defined(SQLITE_ANDROID_FDSAN) && __ANDROID_API__ >= __ANDROID_API_Q__
 +  uint64_t tag = android_fdsan_create_owner_tag(
 +      ANDROID_FDSAN_OWNER_TYPE_SQLITE, h);
 +  if( android_fdsan_close_with_tag(h, tag) ){
@@ -74,7 +81,7 @@
      unixLogErrorAtLine(SQLITE_IOERR_CLOSE, "close",
                         pFile ? pFile->zPath : 0, lineno);
    }
-@@ -44213,7 +44229,7 @@
+@@ -44213,7 +44234,7 @@
    SimulateIOError( rc=1 );
    if( rc!=0 ){
      storeLastErrno((unixFile*)id, errno);
@@ -83,7 +90,7 @@
    }
    *pSize = buf.st_size;
  
-@@ -44249,7 +44265,7 @@
+@@ -44249,7 +44270,7 @@
      struct stat buf;              /* Used to hold return values of fstat() */
  
      if( osFstat(pFile->h, &buf) ){
@@ -92,7 +99,7 @@
      }
  
      nSize = ((nByte+pFile->szChunk-1) / pFile->szChunk) * pFile->szChunk;
-@@ -45178,7 +45194,7 @@
+@@ -45178,7 +45199,7 @@
      ** with the same permissions.
      */
      if( osFstat(pDbFd->h, &sStat) ){
@@ -101,7 +108,7 @@
        goto shm_open_err;
      }
  
-@@ -148249,7 +148265,7 @@
+@@ -148249,7 +148270,7 @@
    }
    if( pDb->pSchema->file_format>SQLITE_MAX_FILE_FORMAT ){
      sqlite3SetString(pzErrMsg, db, "unsupported file format");
@@ -110,7 +117,7 @@
      goto initone_error_out;
    }
  
-@@ -198116,7 +198132,9 @@
+@@ -198116,7 +198137,9 @@
    ** module with sqlite.
    */
    if( SQLITE_OK==rc
@@ -120,7 +127,7 @@
     && SQLITE_OK==(rc = sqlite3_overload_function(db, "snippet", -1))
     && SQLITE_OK==(rc = sqlite3_overload_function(db, "offsets", 1))
     && SQLITE_OK==(rc = sqlite3_overload_function(db, "matchinfo", 1))
-@@ -198127,6 +198145,20 @@
+@@ -198127,6 +198150,20 @@
      rc = sqlite3_create_module_v2(
          db, "fts3", &fts3Module, (void *)pHash, hashDestroy
      );

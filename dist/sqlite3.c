@@ -40341,8 +40341,13 @@ SQLITE_PRIVATE int sqlite3KvvfsInit(void){
 # include <sys/mount.h>
 #endif
 
-#if defined(__BIONIC__)
-# include <android/fdsan.h>
+/* Android 8.1's bionic has no fdsan (added in Q): only use it when the
+** header exists. */
+#if defined(__BIONIC__) && defined(__has_include)
+# if __has_include(<android/fdsan.h>)
+#  include <android/fdsan.h>
+#  define SQLITE_ANDROID_FDSAN 1
+# endif
 #endif
 
 #ifdef HAVE_UTIME
@@ -41069,7 +41074,7 @@ static int robust_open(const char *z, int f, mode_t m){
     osFcntl(fd, F_SETFD, osFcntl(fd, F_GETFD, 0) | FD_CLOEXEC);
 #endif
 
-#if defined(__BIONIC__) && __ANDROID_API__ >= __ANDROID_API_Q__
+#if defined(SQLITE_ANDROID_FDSAN) && __ANDROID_API__ >= __ANDROID_API_Q__
     uint64_t tag = android_fdsan_create_owner_tag(
         ANDROID_FDSAN_OWNER_TYPE_SQLITE, fd);
     android_fdsan_exchange_owner_tag(fd, 0, tag);
@@ -41658,7 +41663,7 @@ static int unixLogErrorAtLine(
 ** and move on.
 */
 static void robust_close(unixFile *pFile, int h, int lineno){
-#if defined(__BIONIC__) && __ANDROID_API__ >= __ANDROID_API_Q__
+#if defined(SQLITE_ANDROID_FDSAN) && __ANDROID_API__ >= __ANDROID_API_Q__
   uint64_t tag = android_fdsan_create_owner_tag(
       ANDROID_FDSAN_OWNER_TYPE_SQLITE, h);
   if( android_fdsan_close_with_tag(h, tag) ){
